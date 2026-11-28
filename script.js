@@ -1,6 +1,5 @@
 "use strict";
 
-const CHAVE_USUARIOS = "connecta_usuarios";
 const CHAVE_SESSAO = "connecta_sessao";
 
 /* Contatos de exemplo (troque pelos seus dados reais depois) */
@@ -10,49 +9,61 @@ const CONTATOS = [
   { nome: "Carlos Eduardo", email: "carlos@email.com" },
 ];
 
-/* ---------- Sessão ---------- */
-function getSessao() {
-  try {
-    return JSON.parse(
-      localStorage.getItem(CHAVE_SESSAO) || sessionStorage.getItem(CHAVE_SESSAO) || "null"
-    );
-  } catch {
+/* ---------- Sessão (Supabase + sincronização com agenda.html) ---------- */
+function sincronizarSessaoLocal(user) {
+  if (!user) {
+    localStorage.removeItem(CHAVE_SESSAO);
+    sessionStorage.removeItem(CHAVE_SESSAO);
     return null;
   }
+
+  const dados = {
+    id: user.id,
+    nome: user.user_metadata?.nome || user.email.split("@")[0],
+    email: user.email,
+  };
+
+  sessionStorage.setItem(CHAVE_SESSAO, JSON.stringify(dados));
+  return dados;
 }
 
-function estaLogado() {
-  const sessao = getSessao();
-  return !!(sessao && sessao.email);
+async function obterUsuarioAtual() {
+  if (typeof supabaseClient === "undefined") {
+    console.error("supabaseClient não encontrado. Verifique se supabase-config.js foi carregado antes de script.js.");
+    return null;
+  }
+
+  const { data: { session } } = await supabaseClient.auth.getSession();
+  return sincronizarSessaoLocal(session?.user || null);
 }
 
-function sair() {
-  localStorage.removeItem(CHAVE_SESSAO);
-  sessionStorage.removeItem(CHAVE_SESSAO);
+async function sair() {
+  if (typeof supabaseClient !== "undefined") {
+    await supabaseClient.auth.signOut();
+  }
+  sincronizarSessaoLocal(null);
   window.location.href = "index.html";
 }
 
 /* Páginas com <body data-protegida> exigem login */
-function exigirLoginNaPagina() {
-  if (document.body.hasAttribute("data-protegida") && !estaLogado()) {
+function exigirLoginNaPagina(usuario) {
+  if (document.body.hasAttribute("data-protegida") && !usuario) {
     const pagina = window.location.pathname.split("/").pop() || "index.html";
     window.location.replace("login.html?next=" + encodeURIComponent(pagina));
   }
 }
 
 /* Mostra "Olá, nome" + "Sair" ou "Entrar" + "Criar conta" */
-function renderizarAuth() {
+function renderizarAuth(usuario) {
   const area = document.getElementById("auth-area");
   if (!area) return;
 
-  if (estaLogado()) {
-    const sessao = getSessao();
-    const nome = sessao.nome || sessao.email.split("@")[0];
+  if (usuario) {
     area.innerHTML = "";
 
     const saudacao = document.createElement("span");
     saudacao.className = "auth-saudacao";
-    saudacao.textContent = `Olá, ${nome}`;
+    saudacao.textContent = `Olá, ${usuario.nome}`;
 
     const botaoSair = document.createElement("button");
     botaoSair.type = "button";
@@ -68,9 +79,6 @@ function renderizarAuth() {
     `;
   }
 }
-
-exigirLoginNaPagina();
-renderizarAuth();
 
 /* ---------- Menu mobile ---------- */
 const toggle = document.querySelector(".menu-toggle");
@@ -94,7 +102,6 @@ document.querySelectorAll(".site-nav a").forEach((link) => {
   link.addEventListener("click", () => setMenu(false));
 });
 
-/* Fecha a gaveta se a tela crescer além do breakpoint do CSS */
 matchMedia("(min-width: 1121px)").addEventListener("change", (e) => {
   if (e.matches) setMenu(false);
 });
@@ -106,7 +113,6 @@ function iniciarBusca(form) {
   const input = form.querySelector("input");
   const resultados = form.querySelector(".search-results");
 
-  /* Ignora acentos e maiúsculas: "joao" encontra "João" */
   const normalizar = (texto) =>
     texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
@@ -158,13 +164,12 @@ function iniciarBusca(form) {
 
 if (searchForm) iniciarBusca(searchForm);
 
-/* Tecla Escape fecha o menu em qualquer página */
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") setMenu(false);
 });
 
-/* ---------- Autenticação (somente na página de login) ---------- */
-function iniciarAutenticacao() {
+/* ---------- Autenticação com Supabase (somente na página de login) ---------- */
+function iniciarAutenticacao(usuarioAtual) {
   const formLogin = document.getElementById("form-login");
   const formRegister = document.getElementById("form-register");
   if (!formLogin || !formRegister) return;
@@ -172,24 +177,14 @@ function iniciarAutenticacao() {
   const params = new URLSearchParams(window.location.search);
   const destino = params.get("next") || "index.html";
 
-  /* Já logado: não precisa ver o login de novo */
-  if (estaLogado()) {
+  /* Já logado: redireciona direto */
+  if (usuarioAtual) {
     window.location.replace(destino);
     return;
   }
 
   const tabs = document.querySelectorAll(".auth-tab");
-
-  const getUsuarios = () => JSON.parse(localStorage.getItem(CHAVE_USUARIOS) || "[]");
-  const salvarUsuarios = (lista) => localStorage.setItem(CHAVE_USUARIOS, JSON.stringify(lista));
-
   const emailValido = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
-
-  /* Hash SHA-256 da senha (exige HTTPS ou localhost) */
-  async function hashSenha(senha) {
-    const buffer = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(senha));
-    return [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  }
 
   function mostrarMsg(form, texto, tipo = "error") {
     const msg = form.querySelector(".auth-msg");
@@ -220,29 +215,17 @@ function iniciarAutenticacao() {
     mostrarMsg(formRegister, "");
   }
 
-  function iniciarSessao(usuario, manterConectado) {
-    const sessao = JSON.stringify({ nome: usuario.nome, email: usuario.email });
-    if (manterConectado) {
-      localStorage.setItem(CHAVE_SESSAO, sessao);
-    } else {
-      sessionStorage.setItem(CHAVE_SESSAO, sessao);
-    }
-    window.location.href = destino;
-  }
-
-  /* Guarda o texto original dos botões */
   document.querySelectorAll('.auth-form button[type="submit"]').forEach((b) => {
     b.dataset.texto = b.textContent;
   });
 
   tabs.forEach((tab) => tab.addEventListener("click", () => ativarAba(tab.dataset.tab)));
 
-  /* Abre direto na aba de cadastro se vier de "?tab=register" */
   if (params.get("tab") === "register" || params.get("modo") === "cadastro") {
     ativarAba("register");
   }
 
-  /* ----- Login ----- */
+  /* ----- Login no Supabase ----- */
   formLogin.addEventListener("submit", async (e) => {
     e.preventDefault();
 
@@ -259,23 +242,26 @@ function iniciarAutenticacao() {
 
     setCarregando(formLogin, true);
     try {
-      const hash = await hashSenha(senha);
-      const usuario = getUsuarios().find((u) => u.email === email);
+      const { data, error } = await supabaseClient.auth.signInWithPassword({
+        email,
+        password: senha,
+      });
 
-      if (!usuario || usuario.senha !== hash) {
+      if (error) {
         marcarCampo(emailInput, true);
         marcarCampo(senhaInput, true);
-        return mostrarMsg(formLogin, "E-mail ou senha incorretos.");
+        return mostrarMsg(formLogin, traduzirErro(error));
       }
 
+      sincronizarSessaoLocal(data.user);
       mostrarMsg(formLogin, "Login realizado! Redirecionando...", "success");
-      iniciarSessao(usuario, formLogin.elements.lembrar.checked);
+      window.location.href = destino;
     } finally {
       setCarregando(formLogin, false);
     }
   });
 
-  /* ----- Cadastro ----- */
+  /* ----- Cadastro no Supabase ----- */
   formRegister.addEventListener("submit", async (e) => {
     e.preventDefault();
 
@@ -299,25 +285,44 @@ function iniciarAutenticacao() {
     });
     if (primeiroErro) return mostrarMsg(formRegister, primeiroErro);
 
-    if (getUsuarios().some((u) => u.email === email)) {
-      marcarCampo(emailInput, true);
-      return mostrarMsg(formRegister, "Já existe uma conta com este e-mail.");
-    }
-
     setCarregando(formRegister, true);
     try {
-      const usuario = { nome, email, senha: await hashSenha(senha) };
-      salvarUsuarios([...getUsuarios(), usuario]);
+      const { data, error } = await supabaseClient.auth.signUp({
+        email,
+        password: senha,
+        options: {
+          data: { nome }, // Salva o nome nos metadados do usuário
+        },
+      });
+
+      if (error) {
+        marcarCampo(emailInput, true);
+        return mostrarMsg(formRegister, traduzirErro(error));
+      }
+
+      // Se o Supabase estiver com "Confirm email" ativado, data.session virá null
+      if (!data.session) {
+        mostrarMsg(formRegister, "Conta criada! Verifique seu e-mail para confirmar o cadastro.", "success");
+        formRegister.reset();
+        return;
+      }
+
+      sincronizarSessaoLocal(data.user);
       mostrarMsg(formRegister, "Conta criada! Redirecionando...", "success");
-      iniciarSessao(usuario, true);
+      window.location.href = destino;
     } finally {
       setCarregando(formRegister, false);
     }
   });
 
-  /* Remove o destaque de erro ao digitar */
   formLogin.addEventListener("input", (e) => marcarCampo(e.target, false));
   formRegister.addEventListener("input", (e) => marcarCampo(e.target, false));
 }
 
-iniciarAutenticacao();
+/* ---------- Inicialização ---------- */
+(async function init() {
+  const usuario = await obterUsuarioAtual();
+  exigirLoginNaPagina(usuario);
+  renderizarAuth(usuario);
+  iniciarAutenticacao(usuario);
+})();
