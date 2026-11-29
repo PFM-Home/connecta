@@ -1,3 +1,5 @@
+https://pfm-home.github.io/connecta/
+
 # 📇 Connecta — Agenda de Contatos e Organização
 
 O **Connecta** é uma interface web moderna e responsiva desenvolvida para gerenciamento de contatos, compromissos, tarefas e lembretes. O projeto oferece uma navegação limpa com cabeçalho fixo, busca rápida e uma barra lateral (sidebar) intuitiva.
