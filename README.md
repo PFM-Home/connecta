@@ -92,9 +92,3 @@ Como o projeto é composto por arquivos estáticos, você pode rodá-lo facilmen
 > **Nota:** O arquivo `supabase-config.js` utiliza a URL e a chave pública (*publishable key*) do projeto no Supabase para autenticação no front-end. Nunca exponha chaves secretas (*secret keys*) ou credenciais administrativas do banco no código do cliente.
 
 ---
-
-## 🗺️ Roadmap Sugerido
-
-- [ ] Migrar reuniões, tarefas e contatos para tabelas no banco PostgreSQL do Supabase com **Row Level Security (RLS)**.
-- [ ] Padronizar o cabeçalho e a folha de estilos em todas as páginas internas.
-- [ ] Concluir as interfaces e funcionalidades de **Grupos**, **Lembretes** e **Configurações**.
