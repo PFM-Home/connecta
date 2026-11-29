@@ -1,7 +1,5 @@
 "use strict";
 
-const CHAVE_SESSAO = "connecta_sessao";
-
 /* Contatos de exemplo (troque pelos seus dados reais depois) */
 const CONTATOS = [
   { nome: "Ana Carolina", email: "ana.c@email.com" },
@@ -9,22 +7,15 @@ const CONTATOS = [
   { nome: "Carlos Eduardo", email: "carlos@email.com" },
 ];
 
-/* ---------- Sessão (Supabase + sincronização com agenda.html) ---------- */
-function sincronizarSessaoLocal(user) {
-  if (!user) {
-    localStorage.removeItem(CHAVE_SESSAO);
-    sessionStorage.removeItem(CHAVE_SESSAO);
-    return null;
-  }
+/* ---------- Sessão (somente Supabase) ---------- */
+function dadosDoUsuario(user) {
+  if (!user) return null;
 
-  const dados = {
+  return {
     id: user.id,
     nome: user.user_metadata?.nome || user.email.split("@")[0],
     email: user.email,
   };
-
-  sessionStorage.setItem(CHAVE_SESSAO, JSON.stringify(dados));
-  return dados;
 }
 
 async function obterUsuarioAtual() {
@@ -34,14 +25,13 @@ async function obterUsuarioAtual() {
   }
 
   const { data: { session } } = await supabaseClient.auth.getSession();
-  return sincronizarSessaoLocal(session?.user || null);
+  return dadosDoUsuario(session?.user || null);
 }
 
 async function sair() {
   if (typeof supabaseClient !== "undefined") {
     await supabaseClient.auth.signOut();
   }
-  sincronizarSessaoLocal(null);
   window.location.href = "index.html";
 }
 
@@ -78,6 +68,19 @@ function renderizarAuth(usuario) {
       <a class="btn btn--primary" href="login.html?tab=register">Criar conta</a>
     `;
   }
+}
+
+/* Traduz os erros mais comuns do Supabase para português */
+function traduzirErro(error) {
+  const msg = (error?.message || "").toLowerCase();
+
+  if (msg.includes("invalid login credentials")) return "E-mail ou senha incorretos.";
+  if (msg.includes("email not confirmed")) return "Confirme seu e-mail antes de entrar.";
+  if (msg.includes("already registered") || msg.includes("already been registered")) return "Este e-mail já está cadastrado.";
+  if (msg.includes("password should be at least")) return "A senha precisa ter pelo menos 6 caracteres.";
+  if (msg.includes("rate limit") || msg.includes("too many")) return "Muitas tentativas. Aguarde um pouco e tente novamente.";
+
+  return "Ocorreu um erro: " + (error?.message || "tente novamente.");
 }
 
 /* ---------- Menu mobile ---------- */
@@ -177,10 +180,12 @@ function iniciarAutenticacao(usuarioAtual) {
   const params = new URLSearchParams(window.location.search);
   const destino = params.get("next") || "index.html";
 
-  /* Já logado: redireciona direto */
+  /* Já logado: mostra aviso, mas NÃO redireciona. Assim dá para trocar de conta */
   if (usuarioAtual) {
-    window.location.replace(destino);
-    return;
+    const aviso = document.createElement("p");
+    aviso.className = "auth-msg is-success";
+    aviso.textContent = `Você já está logado como ${usuarioAtual.nome}. Para entrar em outra conta, preencha o formulário abaixo.`;
+    document.querySelector(".auth-card").prepend(aviso);
   }
 
   const tabs = document.querySelectorAll(".auth-tab");
@@ -242,7 +247,7 @@ function iniciarAutenticacao(usuarioAtual) {
 
     setCarregando(formLogin, true);
     try {
-      const { data, error } = await supabaseClient.auth.signInWithPassword({
+      const { error } = await supabaseClient.auth.signInWithPassword({
         email,
         password: senha,
       });
@@ -253,7 +258,6 @@ function iniciarAutenticacao(usuarioAtual) {
         return mostrarMsg(formLogin, traduzirErro(error));
       }
 
-      sincronizarSessaoLocal(data.user);
       mostrarMsg(formLogin, "Login realizado! Redirecionando...", "success");
       window.location.href = destino;
     } finally {
@@ -291,7 +295,7 @@ function iniciarAutenticacao(usuarioAtual) {
         email,
         password: senha,
         options: {
-          data: { nome }, // Salva o nome nos metadados do usuário
+          data: { nome },
         },
       });
 
@@ -307,7 +311,6 @@ function iniciarAutenticacao(usuarioAtual) {
         return;
       }
 
-      sincronizarSessaoLocal(data.user);
       mostrarMsg(formRegister, "Conta criada! Redirecionando...", "success");
       window.location.href = destino;
     } finally {
